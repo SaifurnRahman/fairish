@@ -9,7 +9,7 @@ a{color:inherit}b,strong{font-weight:680}button,input,select,textarea{font:inher
 .sr,.skip:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.skip:focus{position:fixed;left:12px;top:12px;z-index:60;background:var(--milk);padding:12px 16px}
 .wrap{width:min(100% - 40px,1320px);margin-inline:auto}.fine{font-size:14.5px;line-height:1.45;color:var(--soft)}.lede{font-size:clamp(18px,1.45vw,21px);line-height:1.42}
 
-.world{position:fixed;inset:0;z-index:0;background:linear-gradient(#7F9F4C,#55791F 45%,#466A17)}.world canvas{width:100%;height:100%;display:block;opacity:0;transition:opacity .7s;touch-action:pan-y;user-select:none;-webkit-user-select:none}html:has(.split .stage) .world canvas{cursor:grab}.world[data-state=on] canvas{opacity:1}
+.world{position:fixed;inset:0;z-index:0;background:linear-gradient(#7F9F4C,#55791F 45%,#466A17)}.world canvas{width:100%;height:100%;display:block;opacity:0;transition:opacity .7s;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}html:has(.split .stage) .world canvas{cursor:grab}.world[data-state=on] canvas{opacity:1}
 main,.foot{position:relative;z-index:1}main{pointer-events:none}main .solid,main .panel,.foot{pointer-events:auto}.lawn{pointer-events:none}.lawn a,.lawn button,.lawn select,.lawn label,.lawn .why{pointer-events:auto}
 /* a hair short of solid: some browsers cut the 3D picture under a fully solid layer */
 .solid,.panel{background:var(--cloth)}.no3d{display:none}html[data-world=off] .no3d{display:block}
