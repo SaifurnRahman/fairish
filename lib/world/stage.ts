@@ -28,8 +28,9 @@ export async function start(canvas: HTMLCanvasElement, opts: { reduced: boolean;
   const small = Math.min(innerWidth, innerHeight) < 640; let R: WebGLRenderer;
   try { R = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", stencil: false }); } catch { opts.onFail(); return () => {}; }
   const cap = R.capabilities; if (cap.maxVertexTextures < 1 || !cap.isWebGL2) { R.dispose(); opts.onFail(); return () => {}; }
-  let dpr = Math.min(devicePixelRatio || 1, small ? 1.7 : 1.75);
-  R.outputColorSpace = SRGBColorSpace; R.toneMapping = NeutralToneMapping; R.toneMappingExposure = 1.02; R.shadowMap.enabled = true; R.shadowMap.type = PCFShadowMap;
+  // sharp on small windows, a little softer on huge ones, so the number of pixels stays sane
+  const most = small ? 1.7 : 1.75; let ease2 = 1; const sharp = () => Math.max(0.75, Math.min(devicePixelRatio || 1, most, Math.sqrt((small ? 1.1e6 : 1.7e6) / Math.max(1, canvas.clientWidth * canvas.clientHeight))) * ease2); let dpr = sharp();
+  R.outputColorSpace = SRGBColorSpace; R.toneMapping = NeutralToneMapping; R.toneMappingExposure = 1.02; R.shadowMap.enabled = true; R.shadowMap.type = PCFShadowMap; R.shadowMap.autoUpdate = false; R.shadowMap.needsUpdate = true;
   const scene = new Scene(), cam = new PerspectiveCamera(33, 1, 0.08, 60), haze = new Color("#93A977"); scene.background = haze; scene.fog = new Fog(haze, 7, 30);
 
   { const im = await img("/world/park.webp"), tx = new Texture(im); tx.colorSpace = SRGBColorSpace; tx.wrapS = RepeatWrapping; tx.repeat.set(3, 1); tx.needsUpdate = true; const c = new Mesh(new CylinderGeometry(25, 25, 9, 48, 1, true), new MeshBasicMaterial({ map: tx, side: BackSide, fog: false, toneMapped: false })); c.position.y = 4.1; scene.add(c); }
@@ -47,7 +48,7 @@ export async function start(canvas: HTMLCanvasElement, opts: { reduced: boolean;
   const [check, label, weave, teeMap, teeN, gBag, gFlask, gMug, gPlate, gStrap, gTee] = await Promise.all([tex("check", true, true), tex("label"), tex("weave-n", false, true), tex(small ? "tee-sm" : "tee"), tex("tee-n", false), glb("bag"), glb("flask"), glb("mug"), glb("plate"), glb("strap"), glb("tee")]);
 
   // ---- lawn and blanket
-  const count = small ? 15000 : 44000, { blades, ground, mask, u: wind } = lawn(count, small); scene.add(ground, blades);
+  const count = small ? 15000 : 40000, lamp = (c: string, i: number) => new Color(c).multiplyScalar(i), { blades, ground, mask, u: wind, thin } = lawn(count, small, { sky: lamp("#EAF3FF", 0.5).add(lamp("#F6F9FF", 1.78)), earth: lamp("#6F8747", 0.5).add(lamp("#F6F9FF", 1.78)), sun: lamp("#FFF0D6", 3.35), dir: sun.position.clone().normalize() }); scene.add(ground, blades);
   let tall = innerWidth / innerHeight < 0.86; const make = () => { const c = new Cloth(tall ? 1.4 : 2, tall ? 2 : 1.4, check, !small); scene.add(c.mesh); return c; };
   let cloth = make();
 
@@ -99,7 +100,7 @@ export async function start(canvas: HTMLCanvasElement, opts: { reduced: boolean;
 
   // ---- size and camera
   let W = 0, H = 0; const now: Cam = { ...CAMS.shut }; let spin = 0, spinV = 0, spinTo = 0, first = true, px = 0, py = 0;
-  const size = () => { const r = canvas.getBoundingClientRect(); W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height)); R.setPixelRatio(dpr); R.setSize(W, H, false); cam.aspect = W / H; const t = W / H < 0.86; if (t !== tall) { tall = t; scene.remove(cloth.mesh); cloth = make(); settle(); } wake = 60; };
+  const size = () => { const r = canvas.getBoundingClientRect(); W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height)); dpr = sharp(); R.setPixelRatio(dpr); R.setSize(W, H, false); cam.aspect = W / H; const t = W / H < 0.86; if (t !== tall) { tall = t; scene.remove(cloth.mesh); cloth = make(); settle(); } wake = 60; };
   const want: Cam = { ...CAMS.shut };
   const keys = ["x", "y", "z", "dist", "tilt", "az", "sx", "sy"] as const, val = (n: string, k: (typeof keys)[number]) => { const c = CAMS[n] ?? CAMS.open; const base = tall ? c.m?.[k] ?? c[k] : c[k]; if (k === "x" || k === "z") { const id = n === "pack" ? "bag" : n; const p = PLACES[id]; if (p) return base + (tall ? p.tall : p.wide)[k === "x" ? 0 : 1]; } return base; };
 
@@ -145,10 +146,10 @@ export async function start(canvas: HTMLCanvasElement, opts: { reduced: boolean;
   canvas.addEventListener("pointerdown", down); addEventListener("pointermove", move, { passive: true }); addEventListener("pointerup", up); addEventListener("pointercancel", up); addEventListener("resize", size);
 
   // ---- one frame
-  const inv = new Matrix4(), v3 = new Vector3(), at = new Vector3(); let clock = 0, last = 0, raf = 0, slow = 0, frames = 0, lastCam = "", mineA = 0, maskAge = 0;
+  const inv = new Matrix4(), v3 = new Vector3(), at = new Vector3(); let clock = 0, last = 0, raf = 0, slow = 0, seen = 0, was = 0, tune = 0, grassK = 1, frames = 0, cutBack: null | (() => void) = null, lastCam = "", mineA = 0, maskAge = 0;
   function step(dt: number) {
     clock += dt; wind.uT.value = clock; blanket(dt); if (bus.cam !== lastCam) { lastCam = bus.cam; spinTo = 0; spin = ((spin + 180) % 360) - 180; wake = 120; }
-    for (const k of keys) { const a = val(bus.cam, k), b = bus.mix > 0 ? val(bus.to, k) : a; want[k] = a + (b - a) * ease(cl(bus.mix)); } want.sx += bus.shiftX; want.sy += bus.shiftY;
+    for (const k of keys) { const a = val(bus.cam, k), b = bus.mix > 0 ? val(bus.to, k) : a; want[k] = a + (b - a) * ease(cl(bus.mix)); } want.sx += bus.shiftX; want.sy += bus.shiftY; want.dist *= bus.zoom;
     const f = first || opts.reduced ? 1 : 1 - Math.exp(-dt * 3.1); for (const k of keys) now[k] += (want[k] - now[k]) * f; spin += (spinTo - spin) * (1 - Math.exp(-dt * 7)); void spinV;
     const near = now.tilt < 80 ? 1 : 0, tl = ((now.tilt + (opts.reduced ? 0 : -py * 1.2 * near)) * Math.PI) / 180, az = ((now.az + spin + (opts.reduced ? 0 : px * 2.6 * near)) * Math.PI) / 180;
     at.set(now.x, now.y + (mode === "air" ? 0.12 * Math.sin(Math.PI * cl(T)) : 0), now.z); cam.position.set(at.x + Math.sin(az) * Math.cos(tl) * now.dist, at.y + Math.sin(tl) * now.dist, at.z + Math.cos(az) * Math.cos(tl) * now.dist); cam.up.set(tl > 1.4 ? -Math.sin(az) : 0, tl > 1.4 ? 0 : 1, tl > 1.4 ? -Math.cos(az) : 0); if (tl > 1.05) cam.up.set(-Math.sin(az) * Math.sin(tl), Math.cos(tl), -Math.cos(az) * Math.sin(tl)); cam.lookAt(at); cam.setViewOffset(W, H, -now.sx * W, -now.sy * H, W, H);
@@ -169,15 +170,16 @@ export async function start(canvas: HTMLCanvasElement, opts: { reduced: boolean;
     const st = mode === "hinge" && fold > 3.97 && !bus.again ? 1 : 0; strap.userData.s = (strap.userData.s ?? st) + (st - (strap.userData.s ?? st)) * (opts.reduced ? 1 : 1 - Math.exp(-dt * (st ? 9 : 26))); strap.visible = strap.userData.s > 0.02; strap.position.y = BASE + 0.003 + (1 - strap.userData.s) * 0.05; strap.rotation.y = tall ? 0 : Math.PI / 2; strap.scale.set(1, 0.6 + 0.4 * strap.userData.s, 1);
     if (!cloth.asleep || mode !== "rest") { if (++maskAge % 2 === 0) press(mask, cloth.pos, cloth.n); }
     // labels that hang over the products
-    if (bus.tagEls.size) { cam.updateMatrixWorld(); const show = bus.tags && flat && open; bus.tagEls.forEach((el, id) => { const t = PLACES[id], b = id === "blanket"; const top = bus.mix > 0.5, q = b ? (tall ? [-0.42, 0.93] : [-0.72, -0.56]) : tall ? t.tall : t.wide, p = [q[0], q[1] + (id === "tee" ? 0.27 : top && id === "bag" ? -0.17 : 0)]; v3.set(p[0], FLOOR + (b ? 0 : top ? 0.02 : t.top), p[1]).project(cam); const ok = show && Math.abs(v3.x) < 0.98 && Math.abs(v3.y) < 0.98 && (b || by(id).s > 0.9); el.style.transform = `translate(-50%,-100%) translate(${(((v3.x + 1) / 2) * W).toFixed(1)}px,${(((1 - v3.y) / 2) * H).toFixed(1)}px)`; el.dataset.on = ok ? "1" : "0"; }); }
+    if (bus.tagEls.size) { cam.updateMatrixWorld(); const show = bus.tags && flat && open; bus.tagEls.forEach((el, id) => { const t = PLACES[id], b = id === "blanket"; const top = bus.mix > 0.5, q = b ? (tall ? [-0.42, 0.93] : top ? [-0.72, -0.56] : [0.12, 0.63]) : tall ? t.tall : t.wide, p = [q[0], q[1] + (id === "tee" ? 0.27 : top && id === "bag" ? -0.17 : 0)]; v3.set(p[0], FLOOR + (b ? 0 : top ? 0.02 : t.top), p[1]).project(cam); const ok = show && Math.abs(v3.x) < 0.98 && Math.abs(v3.y) < 0.98 && (b || by(id).s > 0.9); el.style.transform = `translate(-50%,-100%) translate(${(((v3.x + 1) / 2) * W).toFixed(1)}px,${(((1 - v3.y) / 2) * H).toFixed(1)}px)`; el.dataset.on = ok ? "1" : "0"; }); }
   }
   const draw = () => R.render(scene, cam);
   const loop = (t: number) => {
     raf = requestAnimationFrame(loop); const ms = Math.min(100, t - (last || t)); if (document.hidden || bus.covered) { last = t; return; } if (opts.reduced && wake-- <= 0 && !bus.throwAt && Math.abs(bus.fold - fold) < 0.001 && bus.cam === lastCam) { last = t; if (Math.random() > 0.08) return; }
-    last = t; step(ms / 1000); draw(); frames++;
-    if (frames > 30 && !navigator.webdriver) { slow = slow * 0.95 + ms * 0.05; if (slow > 30 && frames > 90) { frames = 31; slow = 18; if (blades.geometry instanceof BufferGeometry && (blades.geometry as any).instanceCount > count * 0.3) (blades.geometry as any).instanceCount = Math.round((blades.geometry as any).instanceCount * 0.62); else if (dpr > 0.9) { dpr *= 0.82; size(); } } }
+    last = t; step(ms / 1000); R.shadowMap.needsUpdate = wake > 0 || mode !== "rest" || !cloth.asleep; if (!opts.reduced && wake > 0) wake--; draw(); frames++;
+    // if this computer struggles, give it less grass first and fewer pixels after. Stop when that no longer helps.
+    if (tune < 5 && frames > 20 && !navigator.webdriver) { slow += ms; if (++seen >= 45) { const avg = slow / seen; seen = 0; slow = 0; if (was && avg > was * 0.93) { tune = 9; if (cutBack) { cutBack(); cutBack = null; } } else if (avg > 21) { was = avg; tune++; const g0 = grassK, e0 = ease2; if (tune === 1) grassK = 0.72; else if (tune === 2) ease2 = 0.84; else if (tune === 3) grassK = 0.5; else ease2 = 0.7; thin(grassK); size(); cutBack = () => { grassK = g0; ease2 = e0; thin(grassK); size(); }; frames = 0; } else tune = 9; } }
   };
-  size(); step(0.016); press(mask, cloth.pos, cloth.n); R.compile(scene, cam); draw(); bus.live = true; opts.onReady(); (canvas as any).lawn = { step, draw, bus, stop: () => cancelAnimationFrame(raf), get state() { return { mode, fold, T, quiet, asleep: cloth.asleep }; } };
+  size(); step(0.016); press(mask, cloth.pos, cloth.n); R.compile(scene, cam); draw(); R.shadowMap.needsUpdate = true; bus.live = true; opts.onReady(); (canvas as any).lawn = { step, draw: () => { R.shadowMap.needsUpdate = true; draw(); }, bus, stop: () => cancelAnimationFrame(raf), get state() { return { mode, fold, T, quiet, asleep: cloth.asleep, tune, grass: grassK, dpr }; } };
   raf = requestAnimationFrame(loop);
   return () => { dead = true; void dead; bus.live = false; cancelAnimationFrame(raf); canvas.removeEventListener("pointerdown", down); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); removeEventListener("resize", size); R.dispose(); };
 }

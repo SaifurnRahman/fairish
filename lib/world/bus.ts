@@ -25,6 +25,7 @@ export const CAMS: Record<string, Key> = {
 export type Fit = { chest: number; length: number; mine?: { chest: number; length: number } };
 export const bus = {
   cam: "shut", to: "shut", mix: 0,           // between two cameras while the home page scrolls
+  zoom: 1,                                    // step back when the free side of the page is narrow
   shiftX: 0, shiftY: 0,                       // pages with a panel push the subject into the free side
   open: false, throwAt: null as null | { power: number; dir: number }, again: false,
   fold: 0, peel: 0,
